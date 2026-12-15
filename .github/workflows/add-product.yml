@@ -1,0 +1,113 @@
+name: Add product
+# Three ways to add a product:
+#  1. Open an issue and paste the affiliate link (title or body). Extra lines in
+#     the body become notes for the copywriter. Works great from the GitHub app.
+#  2. Actions tab -> "Add product" -> Run workflow.
+#  3. Comment on the product's issue: "approve", "cancel" or "post now".
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      url: {description: "Affiliate product link", required: true}
+      type: {description: "image | video | text", default: "image"}
+      notes: {description: "Notes for the copy (deal, who it's for...)", required: false}
+      title: {description: "Product name (if the store blocks scraping)", required: false}
+      price: {description: "Price, e.g. 39.90", required: false}
+      image: {description: "Product image URL (optional)", required: false}
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency: {group: queue, cancel-in-progress: false}
+
+jobs:
+  add:
+    # Only you (the repo owner) can trigger posting.
+    if: github.actor == github.repository_owner && (github.event_name != 'issue_comment' || !github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+      THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      PREVIEW_FILE: /tmp/preview.md
+      ISSUE_TITLE: ${{ github.event.issue.title }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      COMMENT: ${{ github.event.comment.body }}
+      IN_URL: ${{ inputs.url }}
+      IN_TYPE: ${{ inputs.type }}
+      IN_NOTES: ${{ inputs.notes }}
+      IN_TITLE: ${{ inputs.title }}
+      IN_PRICE: ${{ inputs.price }}
+      IN_IMAGE: ${{ inputs.image }}
+      ISSUE: ${{ github.event.issue.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: sudo apt-get install -y ffmpeg fonts-dejavu-core >/dev/null
+      - run: pip install -r requirements.txt
+
+      - name: New product from issue
+        if: github.event_name == 'issues'
+        run: |
+          python - <<'PY' > args.txt
+          import os, re, shlex
+          text = (os.environ["ISSUE_TITLE"] or "") + "\n" + (os.environ["ISSUE_BODY"] or "")
+          m = re.search(r"https?://\S+", text)
+          if not m: raise SystemExit("No link found in the issue")
+          url = m.group(0).rstrip(").,>]")
+          notes = text.replace(m.group(0), " ").strip()
+          kind = "video" if re.search(r"\bvideo\b", text, re.I) else ("text" if re.search(r"\btext only\b", text, re.I) else "")
+          args = [url, "--notes", notes[:800], "--issue", os.environ["ISSUE"]]
+          if kind: args += ["--type", kind]
+          print(" ".join(shlex.quote(a) for a in args))
+          PY
+          eval python -m bot add $(cat args.txt)
+
+      - name: New product from form
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          args=("$IN_URL" --type "${IN_TYPE:-image}")
+          [ -n "$IN_NOTES" ] && args+=(--notes "$IN_NOTES")
+          [ -n "$IN_TITLE" ] && args+=(--title "$IN_TITLE")
+          [ -n "$IN_PRICE" ] && args+=(--price "$IN_PRICE")
+          [ -n "$IN_IMAGE" ] && args+=(--image "$IN_IMAGE")
+          python -m bot add "${args[@]}"
+
+      - name: Comment command (approve / cancel / post now)
+        if: github.event_name == 'issue_comment'
+        id: cmd
+        run: |
+          c=$(echo "$COMMENT" | tr '[:upper:]' '[:lower:]' | xargs)
+          case "$c" in
+            approve*) python -m bot issue-action "$ISSUE" approve ;;
+            cancel*)  python -m bot issue-action "$ISSUE" cancel; gh issue close "$ISSUE" ;;
+            "post now"*) python -m bot issue-action "$ISSUE" post-now; echo "now=1" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Not a command, ignoring." ;;
+          esac
+
+      - name: Save queue and media
+        run: |
+          git config user.name "threads-bot"; git config user.email "threads-bot@users.noreply.github.com"
+          git add data media
+          git diff --cached --quiet || git commit -m "queue: update" && git pull --rebase && git push
+
+      - name: Publish immediately
+        if: steps.cmd.outputs.now == '1'
+        run: |
+          sleep 20   # give raw.githubusercontent.com a moment to serve the media
+          python -m bot publish-due --max 1
+          git add data; git diff --cached --quiet || git commit -m "queue: published" && git pull --rebase && git push
+
+      - name: Reply on the issue with a preview
+        if: github.event_name == 'issues'
+        run: gh issue comment "$ISSUE" --body-file "$PREVIEW_FILE"

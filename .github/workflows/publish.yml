@@ -1,0 +1,45 @@
+name: Publish due posts
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # GitHub may delay scheduled runs by a few minutes
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: {group: queue, cancel-in-progress: false}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+      THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Anything due?
+        id: due
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, datetime as d
+          q = json.load(open("data/queue.json"))["posts"]
+          now = d.datetime.now(d.timezone.utc)
+          due = [p for p in q if p["status"] == "queued" and p.get("scheduled_at") and d.datetime.fromisoformat(p["scheduled_at"]) <= now]
+          print(f"due={len(due)}")
+          PY
+      - uses: actions/setup-python@v5
+        if: steps.due.outputs.due != '0'
+        with: {python-version: "3.12", cache: pip}
+      - if: steps.due.outputs.due != '0'
+        run: pip install -r requirements.txt
+      - if: steps.due.outputs.due != '0'
+        run: python -m bot publish-due
+      - if: steps.due.outputs.due != '0'
+        run: |
+          git config user.name "threads-bot"; git config user.email "threads-bot@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || git commit -m "queue: published" && git pull --rebase && git push

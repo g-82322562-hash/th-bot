@@ -1,0 +1,39 @@
+# ---- Who you are on Threads -------------------------------------------
+persona: >
+  A friendly Malaysian deal-hunter who tests budget-friendly gadgets, home and
+  beauty finds and only recommends stuff worth the money. Honest, casual, a bit funny.
+niche: "value-for-money gadgets, home & lifestyle finds"
+# Language/tone of the copy. Examples: "English", "Bahasa Melayu (santai)",
+# "Malaysian English with a little Manglish/rojak".
+language: "English"
+
+# ---- Schedule ---------------------------------------------------------
+timezone: "Asia/Kuala_Lumpur"
+post_times: ["08:30", "12:45", "20:30"]   # daily slots (local time)
+max_posts_per_day: 3
+
+# ---- Content mix (follower growth) ------------------------------------
+# For every affiliate post, how many value/engagement-only posts (no link)
+# to auto-generate into the queue. 0 = off. 1 = 50/50 mix (recommended).
+value_posts_per_product: 1
+
+# ---- Posting behaviour ------------------------------------------------
+media_type: "image"          # image | video | text  (default for new products)
+link_in_reply: true          # put the affiliate link in a first reply (better reach)
+require_approval: false      # true = posts wait until you comment "approve"
+disclosure: "#ad · affiliate link, I may earn a small commission"
+
+# ---- Media hosting (Threads must download media from a public URL) ----
+# github_raw: media committed to this (PUBLIC) repo, served by raw.githubusercontent.com
+# s3: upload to S3/Cloudflare R2, set S3_* secrets and media_base_url
+media_hosting: "github_raw"
+media_base_url: ""           # only for s3, e.g. https://pub-xxxx.r2.dev
+
+# ---- Brand look -------------------------------------------------------
+brand:
+  handle: "@yourhandle"
+  accent: "#FF5A36"
+  background: "#111111"
+  text: "#FFFFFF"
+
+claude_model: "claude-opus-5-5"
